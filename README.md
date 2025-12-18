@@ -1,16 +1,18 @@
 # Crypto Stream Dashboard
 
-A minimal end-to-end streaming demo:
+Real-time crypto analytics pipeline:
 
-- `kafka_producer.py`: Streams live Coinbase Exchange ticker updates over WebSocket and publishes them to Kafka.
-- `crypto_process.py`: Spark Structured Streaming job that reads the Kafka topic, computes windowed aggregates, and writes a Parquet snapshot.
-- `dashboard.py`: Streamlit dashboard that polls the Parquet snapshot and charts metrics.
+1) `kafka_producer.py` (Coinbase WebSocket → Kafka)
+2) `crypto_process.py` (Kafka → Spark windowed aggregates → Parquet snapshot)
+3) `dashboard.py` (Parquet snapshot → Streamlit + Altair charts)
+
+This repo is intentionally small: one producer, one Spark streaming job, and one dashboard.
 
 ## Prerequisites
 
 - Python 3.10+ (recommended)
-- A running Kafka broker (defaults to `localhost:9092`)
-- Apache Spark installed locally (the PySpark job is intended to be run via `spark-submit`)
+- A running Kafka broker (default: `localhost:9092`)
+- Java + Apache Spark (run the Spark job via `spark-submit`)
 
 ## Install
 
@@ -20,31 +22,61 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+## Quickstart
+
+In three terminals:
+
+1) Start the producer:
+
+```bash
+python kafka_producer.py
+```
+
+2) Start the Spark processor (see Spark notes below):
+
+```bash
+spark-submit \
+  --packages org.apache.spark:spark-sql-kafka-0-10_2.12:<spark-version> \
+  crypto_process.py
+```
+
+3) Start the dashboard:
+
+```bash
+streamlit run dashboard.py
+```
+
 ## Configuration
 
 All components are configured via environment variables.
 
-Common:
+You can optionally create a `.env` file in the repo root.
 
-- `KAFKA_BOOTSTRAP_SERVERS` (default: `localhost:9092`)
-- `KAFKA_TOPIC` (default: `crypto-stream`)
+### Common
 
-Spark processor:
+| Variable | Default | Used by |
+|---|---|---|
+| `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | producer, Spark |
+| `KAFKA_TOPIC` | `crypto-stream` | producer, Spark |
 
-- `SPARK_WINDOW_DURATION` (default: `10 seconds`)
-- `SPARK_SLIDE_DURATION` (default: `5 seconds`)
-- `SPARK_WATERMARK` (default: `30 seconds`)
-- `SPARK_CHECKPOINT_DIR` (default: `./.checkpoints/crypto_kafka_console`)
-- `SPARK_OUTPUT_DIR` (default: `./.output/crypto_agg`)
-- `SPARK_TRIGGER_INTERVAL` (default: `5 seconds`)
-- `SPARK_CONSOLE` (default: `0`)
+### Spark Processor
 
-Dashboard:
+| Variable | Default |
+|---|---|
+| `SPARK_WINDOW_DURATION` | `10 seconds` |
+| `SPARK_SLIDE_DURATION` | `5 seconds` |
+| `SPARK_WATERMARK` | `30 seconds` |
+| `SPARK_CHECKPOINT_DIR` | `./.checkpoints/crypto_kafka_console` |
+| `SPARK_OUTPUT_DIR` | `./.output/crypto_agg` |
+| `SPARK_TRIGGER_INTERVAL` | `5 seconds` |
+| `SPARK_CONSOLE` | `0` |
 
-- `DASHBOARD_DATA_DIR` (default: `./.output/crypto_agg`)
-- `DASHBOARD_REFRESH_SECONDS` (default: `5`)
+### Dashboard
 
-Optional: create a `.env` file in the repo root and put variables there.
+| Variable | Default |
+|---|---|
+| `DASHBOARD_DATA_DIR` | `./.output/crypto_agg` |
+| `DASHBOARD_REFRESH_SECONDS` | `5` |
 
 ## Run
 
@@ -57,6 +89,8 @@ Create the topic (example):
 ```bash
 kafka-topics.sh --bootstrap-server localhost:9092 --create --topic crypto-stream --partitions 1 --replication-factor 1
 ```
+
+If you already created the topic, you can ignore “topic already exists” errors.
 
 ### 2) Start the producer (Coinbase WebSocket → Kafka)
 
@@ -75,8 +109,11 @@ spark-submit \
 ```
 
 Notes:
-- Replace `<spark-version>` with your local Spark version (for example, `3.5.1`).
-- Java must be installed and compatible with your Spark distribution.
+- Replace `<spark-version>` with your Spark version (example: `3.5.1`).
+- Spark’s Kafka connector artifact must match:
+  - Spark major/minor version
+  - Scala version your Spark distribution is built with (commonly `_2.12`)
+- If you use Spark built for Scala 2.13, you must use the `_2.13` artifact instead.
 
 ### 4) Start the dashboard (Parquet snapshot → Streamlit)
 
@@ -88,5 +125,12 @@ Open the URL Streamlit prints (usually `http://localhost:8501`).
 
 ## Troubleshooting
 
-- If Spark fails with Kafka class-not-found errors, the connector package/version does not match your Spark build.
-- If the dashboard shows no data, confirm Spark is writing Parquet to `.output/crypto_agg` and that the directory is readable.
+- Spark fails with Kafka class-not-found errors:
+  - The connector package is missing or doesn’t match your Spark/Scala version.
+  - Re-run `spark-submit` with the correct `--packages org.apache.spark:spark-sql-kafka-0-10_2.12:<spark-version>`.
+- Producer runs but Spark shows no rows:
+  - Confirm the producer and Spark use the same `KAFKA_BOOTSTRAP_SERVERS` and `KAFKA_TOPIC`.
+  - Confirm the Kafka topic exists.
+- Dashboard shows “No aggregate data found yet”:
+  - Confirm Spark is writing to `SPARK_OUTPUT_DIR` (default: `./.output/crypto_agg`).
+  - Confirm the dashboard reads from the same directory (`DASHBOARD_DATA_DIR`).
